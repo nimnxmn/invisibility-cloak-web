@@ -25,7 +25,9 @@ because red is close to skin tones.
    hue is within the cloth's range and its saturation is high enough.
 3. **Cleanup:** morphological opening then closing (7×7) removes speckles and fills gaps;
    a 5×5 box blur feathers the edge.
-4. **Compositing:** `frame × (1 − α) + background × α`.
+4. **Compositing:** `frame × (1 − α) + background × α`. Detection runs at 480 px wide for
+   speed; the mask is bilinearly upsampled and compositing runs at up to 1280 px, so the
+   picture stays sharp.
 
 ## Develop
 

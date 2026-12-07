@@ -105,6 +105,23 @@ export function clothAlpha(data, w, h, color = PRESETS.red) {
   return alpha;
 }
 
+/** Bilinear resize of a 0–1 alpha map from w×h to W×H. */
+export function resizeAlpha(alpha, w, h, W, H) {
+  const out = new Float32Array(W * H), sx = w / W, sy = h / H;
+  for (let Y = 0, i = 0; Y < H; Y++) {
+    const fy = Math.min(Math.max((Y + 0.5) * sy - 0.5, 0), h - 1);
+    const y0 = Math.floor(fy), y1 = Math.min(y0 + 1, h - 1), ty = fy - y0;
+    for (let X = 0; X < W; X++, i++) {
+      const fx = Math.min(Math.max((X + 0.5) * sx - 0.5, 0), w - 1);
+      const x0 = Math.floor(fx), x1 = Math.min(x0 + 1, w - 1), tx = fx - x0;
+      const top = alpha[y0 * w + x0] * (1 - tx) + alpha[y0 * w + x1] * tx;
+      const bottom = alpha[y1 * w + x0] * (1 - tx) + alpha[y1 * w + x1] * tx;
+      out[i] = top * (1 - ty) + bottom * ty;
+    }
+  }
+  return out;
+}
+
 /** Blend background into frame where alpha is high; writes into out (RGBA). */
 export function composite(frame, background, alpha, out) {
   for (let i = 0, p = 0; i < alpha.length; i++, p += 4) {

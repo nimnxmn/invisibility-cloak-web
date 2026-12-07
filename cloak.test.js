@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  PRESETS, hueRanges, rgbToHsv, clothAlpha, composite, pickColor, medianFrame,
+  PRESETS, hueRanges, rgbToHsv, clothAlpha, resizeAlpha, composite, pickColor, medianFrame,
 } from "./cloak.js";
 
 // OpenCV-scale HSV (hue 0–179) → RGB, for building test frames.
@@ -83,6 +83,16 @@ test("picking handles the red wrap, rejects gray, clamps to the frame", () => {
   assert.ok(hue >= 178 || hue <= 1, `hue ${hue}`);
   assert.equal(pickColor(solid([0, 20, 200]), 40, 40, 5, 5), null);
   assert.notEqual(pickColor(data, 80, 80, -50, 999), null);
+});
+
+test("resizeAlpha upsamples smoothly and keeps the 0–1 range", () => {
+  const big = resizeAlpha(new Float32Array([0, 1, 0, 1]), 2, 2, 8, 6);
+  assert.equal(big.length, 48);
+  assert.equal(big[0], 0);          // left edge stays transparent
+  assert.equal(big[7], 1);          // right edge stays keyed
+  assert.ok(big.some((a) => a > 0 && a < 1));  // smooth in between
+  assert.ok(big.every((a) => a >= 0 && a <= 1));
+  assert.ok(resizeAlpha(new Float32Array(12).fill(1), 4, 3, 10, 7).every((a) => a === 1));
 });
 
 test("composite blends and median removes a passing outlier", () => {

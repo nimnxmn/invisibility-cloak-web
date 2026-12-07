@@ -28,7 +28,9 @@
   }
   button.primary { background: #41ffb9; color: #121417; border-color: #41ffb9; font-weight: 700; }
   button[aria-pressed="true"] { border-color: #41ffb9; }
-  button:disabled, select:disabled { opacity: .45; }
+  button:disabled, select:disabled, input:disabled { opacity: .45; }
+  .zoom { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  .zoom input { width: 140px; accent-color: #41ffb9; }
   .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; border: 1px solid #fff4; }
   p.help { max-width: 640px; color: #aab2bd; text-align: center; margin: 4px 0 16px; }
 </style>
@@ -50,26 +52,33 @@
   <button id="recapture" disabled>Recapture background</button>
   <button id="mask" aria-pressed="false" disabled>Show mask</button>
   <button id="flip" disabled>Switch camera</button>
+  <label class="zoom">Zoom <input type="range" id="zoom" min="1" max="2.5" step="0.1" value="1" disabled>
+    <output id="zoomValue">1.0×</output></label>
 </div>
 <p class="help">
   Prop the device up so the camera stays still. Step out of view with the cloth until
   <b>READY</b>, then come back and hold it up. Tap the cloth on screen to key any color.
+  Show mask displays what is detected as cloth (white = hidden). On iPad, turn
+  Center Stage off: it reframes the shot, so the saved background stops lining up.
   Video never leaves this device.
 </p>
 <video id="video" playsinline muted hidden></video>
 
 <script type="module">
-import { PRESETS, clothAlpha, composite, pickColor, medianFrame } from "./cloak.js";
+import { PRESETS, clothAlpha, resizeAlpha, composite, pickColor, medianFrame } from "./cloak.js";
 
-const MAX_WIDTH = 480;   // processing width: keeps tablets near real time
-const COUNTDOWN = 5;     // seconds to step out of view
-const SAMPLES = 20;      // empty-room frames combined into the background
+const VIEW_WIDTH = 1280;   // displayed/composited width: keeps the picture sharp
+const DETECT_WIDTH = 480;  // cloth detection runs smaller so tablets stay near real time
+const COUNTDOWN = 5;       // seconds to step out of view
+const SAMPLES = 20;        // empty-room frames combined into the background
 
 const $ = (id) => document.getElementById(id);
 const video = $("video"), view = $("view"), status = $("status");
 const ctx = view.getContext("2d", { willReadFrequently: true });
+const small = document.createElement("canvas");
+const sctx = small.getContext("2d", { willReadFrequently: true });
 
-let stream = null, facing = "user", color = PRESETS.red, picked = null;
+let stream = null, facing = "user", color = PRESETS.red, picked = null, zoom = 1;
 let background = null, frames = [], deadline = 0, showMask = false, last = null;
 let note = "", noteUntil = 0;  // short message that outranks the loop's status
 
@@ -91,7 +100,8 @@ async function startCamera() {
   stream?.getTracks().forEach((t) => t.stop());
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+      // Ask for 1080p so a digital zoom still has pixels to spare.
+      video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
     });
   } catch (err) {
     stream = null;
@@ -100,10 +110,13 @@ async function startCamera() {
   }
   video.srcObject = stream;
   await video.play();
-  const scale = Math.min(1, MAX_WIDTH / video.videoWidth);
+  const scale = Math.min(1, VIEW_WIDTH / video.videoWidth);
   view.width = Math.round(video.videoWidth * scale);
   view.height = Math.round(video.videoHeight * scale);
-  for (const id of ["recapture", "mask", "flip"]) $(id).disabled = false;
+  const detect = Math.min(1, DETECT_WIDTH / view.width);
+  small.width = Math.round(view.width * detect);
+  small.height = Math.round(view.height * detect);
+  for (const id of ["recapture", "mask", "flip", "zoom"]) $(id).disabled = false;
   $("start").hidden = true;
   recapture();
 }
@@ -112,9 +125,11 @@ function tick() {
   requestAnimationFrame(tick);
   if (!stream || video.readyState < 2) return;
   const w = view.width, h = view.height, now = performance.now();
+  // Digital zoom: draw only the centre 1/zoom of the camera image.
+  const sw = video.videoWidth / zoom, sh = video.videoHeight / zoom;
   ctx.save();
   if (facing === "user") { ctx.translate(w, 0); ctx.scale(-1, 1); }  // mirror the selfie view
-  ctx.drawImage(video, 0, 0, w, h);
+  ctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, 0, 0, w, h);
   ctx.restore();
   const img = ctx.getImageData(0, 0, w, h);
   last = img;
@@ -130,7 +145,10 @@ function tick() {
     return;
   }
   setStatus("READY · HOLD UP CLOTH");
-  const alpha = clothAlpha(img.data, w, h, color);
+  sctx.drawImage(view, 0, 0, small.width, small.height);
+  const detected = sctx.getImageData(0, 0, small.width, small.height);
+  const alpha = resizeAlpha(clothAlpha(detected.data, small.width, small.height, color),
+                            small.width, small.height, w, h);
   const out = ctx.createImageData(w, h);
   if (showMask) {
     for (let i = 0, p = 0; i < alpha.length; i++, p += 4) {
@@ -170,6 +188,11 @@ $("mask").addEventListener("click", (e) => {
   e.target.setAttribute("aria-pressed", showMask);
   e.target.textContent = showMask ? "Hide mask" : "Show mask";
 });
+$("zoom").addEventListener("input", (e) => {
+  zoom = Number(e.target.value);
+  $("zoomValue").textContent = `${zoom.toFixed(1)}×`;
+});
+$("zoom").addEventListener("change", recapture);  // framing changed: old background no longer lines up
 $("flip").addEventListener("click", () => {
   facing = facing === "user" ? "environment" : "user";
   startCamera();
