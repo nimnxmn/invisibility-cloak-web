@@ -1,96 +1,83 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  PRESETS, hueRanges, rgbToHsv, clothAlpha, resizeAlpha, composite, pickColor, medianFrame,
+  rgbToYcc, clothAlpha, coverToImage, resizeAlpha, composite, pickColor, medianFrame,
 } from "./cloak.js";
-
-// OpenCV-scale HSV (hue 0–179) → RGB, for building test frames.
-function hsvToRgb(h, s, v) {
-  const hh = (h * 2) / 60, c = (v * s) / 255, x = c * (1 - Math.abs((hh % 2) - 1)), m = v - c;
-  const [r, g, b] = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(hh) % 6];
-  return [r + m, g + m, b + m].map(Math.round);
-}
 
 function frame(w, h, paint) {
   const data = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const [r, g, b] = paint(x, y), p = (y * w + x) * 4;
-      data.set([r, g, b, 255], p);
-    }
+    for (let x = 0; x < w; x++) data.set([...paint(x, y), 255], (y * w + x) * 4);
   }
   return data;
 }
 
-const solid = (hsv, w = 40, h = 40) => frame(w, h, () => hsvToRgb(...hsv));
+// Left half "room", right half "cloth".
+const split = (room, cloth) => frame(80, 40, (x) => (x < 40 ? room : cloth));
+const at = (alpha, x, y, w = 80) => alpha[y * w + x];
 
-test("hue ranges wrap at both ends", () => {
-  assert.deepEqual(hueRanges(179, 4), [[175, 179], [0, 3]]);
-  assert.deepEqual(hueRanges(2, 5), [[0, 7], [177, 179]]);
-  assert.deepEqual(hueRanges(60, 25), [[35, 85]]);
+test("rgbToYcc separates brightness from color", () => {
+  assert.deepEqual(rgbToYcc(255, 255, 255).map(Math.round), [255, 0, 0]);
+  const [, cb, cr] = rgbToYcc(90, 90, 90);
+  assert.ok(Math.abs(cb) < 1e-9 && Math.abs(cr) < 1e-9);
 });
 
-test("rgbToHsv matches OpenCV scale", () => {
-  assert.deepEqual(rgbToHsv(255, 0, 0), [0, 255, 255]);
-  assert.deepEqual(rgbToHsv(0, 255, 0), [60, 255, 255]);
-  assert.deepEqual(rgbToHsv(0, 0, 255), [120, 255, 255]);
-  assert.deepEqual(rgbToHsv(100, 100, 100), [0, 0, 100]);
-});
-
-test("red preset keeps felt red, rejects peach, pink and very dark", () => {
-  const cases = [
-    [[5, 130, 240], false], [[10, 180, 220], false], [[0, 185, 180], false],
-    [[177, 120, 240], false], [[168, 220, 220], false], [[0, 255, 20], false],
-    [[0, 240, 210], true], [[177, 236, 148], true], [[178, 216, 45], true],
-  ];
-  for (const [hsv, expected] of cases) {
-    const alpha = clothAlpha(solid(hsv), 40, 40);
-    assert.equal(alpha[20 * 40 + 20] === 1, expected, `hsv ${hsv}`);
+test("any cloth color works, including white, black, gray and pastel", () => {
+  const cases = {
+    white: [[128, 128, 128], [240, 240, 240]],
+    black: [[128, 128, 128], [15, 15, 15]],
+    gray: [[240, 240, 240], [128, 128, 128]],
+    pastelPink: [[180, 210, 255], [255, 200, 210]],
+    red: [[224, 172, 140], [200, 20, 20]],  // room is skin-toned
+    green: [[200, 20, 20], [30, 160, 60]],
+  };
+  for (const [name, [room, cloth]] of Object.entries(cases)) {
+    const data = split(room, cloth);
+    const color = pickColor(data, 80, 40, 60, 20);
+    assert.deepEqual(color, cloth, name);
+    const alpha = clothAlpha(data, 80, 40, color);
+    assert.equal(at(alpha, 70, 20), 1, `${name} cloth hidden`);
+    assert.equal(at(alpha, 10, 20), 0, `${name} room kept`);
   }
 });
 
+test("shaded cloth still matches; tolerance controls the reach", () => {
+  const data = split([200, 20, 20], [150, 15, 15]);  // same red, 25% darker
+  assert.equal(at(clothAlpha(data, 80, 40, [200, 20, 20]), 70, 20), 1);
+  assert.equal(at(clothAlpha(data, 80, 40, [200, 20, 20], 10), 70, 20), 0);
+});
+
 test("cleanup removes a speckle and feathers the edge", () => {
-  const red = hsvToRgb(0, 240, 210);
+  const red = [200, 20, 20];
   const data = frame(80, 80, (x, y) =>
     (x >= 20 && x < 60 && y >= 20 && y < 60) || (x === 5 && y === 5) ? red : [20, 25, 35]);
-  const alpha = clothAlpha(data, 80, 80);
+  const alpha = clothAlpha(data, 80, 80, red);
   assert.equal(alpha[5 * 80 + 5], 0);
   assert.equal(alpha[40 * 80 + 40], 1);
   assert.ok(alpha.some((a) => a > 0 && a < 1));
 });
 
-test("green and blue presets ignore red and skin hues", () => {
-  assert.equal(Math.min(...clothAlpha(solid([60, 200, 160]), 40, 40, PRESETS.green)), 1);
-  assert.equal(Math.min(...clothAlpha(solid([110, 200, 160]), 40, 40, PRESETS.blue)), 1);
-  for (const hue of [0, 10, 179]) {
-    assert.equal(Math.max(...clothAlpha(solid([hue, 200, 160]), 40, 40, PRESETS.green)), 0);
-    assert.equal(Math.max(...clothAlpha(solid([hue, 200, 160]), 40, 40, PRESETS.blue)), 0);
-  }
+test("pickColor takes the median, so one odd pixel does not skew it", () => {
+  const data = frame(20, 20, (x, y) => (x === 10 && y === 10 ? [255, 255, 255] : [30, 160, 60]));
+  assert.deepEqual(pickColor(data, 20, 20, 10, 10), [30, 160, 60]);
+  assert.deepEqual(pickColor(data, 20, 20, -50, 999), [30, 160, 60]);  // clamps to the frame
 });
 
-test("picking a color keys that cloth and nothing else", () => {
-  const data = frame(120, 80, (x) => hsvToRgb(...(x < 60 ? [100, 40, 120] : [140, 210, 170])));
-  const color = pickColor(data, 120, 80, 90, 40);
-  assert.equal(color[0], 140);
-  const alpha = clothAlpha(data, 120, 80, color);
-  assert.equal(alpha[40 * 120 + 100], 1);
-  assert.equal(alpha[40 * 120 + 20], 0);
-});
-
-test("picking handles the red wrap, rejects gray, clamps to the frame", () => {
-  const data = frame(80, 80, (x) => hsvToRgb(x < 40 ? 179 : 1, 230, 160));
-  const hue = pickColor(data, 80, 80, 40, 40)[0];
-  assert.ok(hue >= 178 || hue <= 1, `hue ${hue}`);
-  assert.equal(pickColor(solid([0, 20, 200]), 40, 40, 5, 5), null);
-  assert.notEqual(pickColor(data, 80, 80, -50, 999), null);
+test("coverToImage maps taps on a cropped full-screen view", () => {
+  // 16:9 camera on a 4:3 landscape iPad: sides cropped.
+  assert.deepEqual(coverToImage(512, 384, 1024, 768, 1280, 720), [640, 360]);
+  assert.deepEqual(coverToImage(0, 0, 1024, 768, 1280, 720).map(Math.round), [160, 0]);
+  assert.deepEqual(coverToImage(1024, 768, 1024, 768, 1280, 720).map(Math.round), [1120, 720]);
+  // Portrait iPad: much more cropped.
+  assert.deepEqual(coverToImage(0, 0, 768, 1024, 1280, 720).map(Math.round), [370, 0]);
 });
 
 test("resizeAlpha upsamples smoothly and keeps the 0–1 range", () => {
   const big = resizeAlpha(new Float32Array([0, 1, 0, 1]), 2, 2, 8, 6);
   assert.equal(big.length, 48);
-  assert.equal(big[0], 0);          // left edge stays transparent
-  assert.equal(big[7], 1);          // right edge stays keyed
-  assert.ok(big.some((a) => a > 0 && a < 1));  // smooth in between
+  assert.equal(big[0], 0);
+  assert.equal(big[7], 1);
+  assert.ok(big.some((a) => a > 0 && a < 1));
   assert.ok(big.every((a) => a >= 0 && a <= 1));
   assert.ok(resizeAlpha(new Float32Array(12).fill(1), 4, 3, 10, 7).every((a) => a === 1));
 });

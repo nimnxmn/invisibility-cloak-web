@@ -1,51 +1,46 @@
 // Image-processing core with no DOM access, so Node tests can import it.
-// Frames are RGBA byte arrays (as from canvas getImageData); HSV uses OpenCV's
-// scale: hue 0–179, saturation and value 0–255.
+// Frames are RGBA byte arrays (as from canvas getImageData).
 
-// Cloth colors as [hue center, hue tolerance, minimum saturation].
-// Red stays strict (hue 175–179 or 0–3, saturation >= 200) so skin is not keyed;
-// green and blue sit far from skin hues, so they can be looser.
-export const PRESETS = {
-  red: [179, 4, 200],
-  green: [60, 25, 100],
-  blue: [110, 15, 120],
-};
+export const DEFAULT_TOLERANCE = 40;
 
-const MIN_VALUE = 25;
+// Brightness counts half as much as color (weight 0.5² on the squared term):
+// shading and highlights change a cloth's brightness far more than its color.
+const LUMA_WEIGHT = 0.25;
 
-/** Split center ± tolerance into ranges inside the 0–179 hue wheel. */
-export function hueRanges(center, tolerance) {
-  const lo = center - tolerance, hi = center + tolerance;
-  if (lo < 0) return [[0, hi], [180 + lo, 179]];
-  if (hi > 179) return [[lo, 179], [0, hi - 180]];
-  return [[lo, hi]];
+/** RGB → YCbCr (BT.601): Y is brightness, Cb/Cr are the color. */
+export function rgbToYcc(r, g, b) {
+  return [
+    0.299 * r + 0.587 * g + 0.114 * b,
+    -0.168736 * r - 0.331264 * g + 0.5 * b,
+    0.5 * r - 0.418688 * g - 0.081312 * b,
+  ];
 }
 
-export function rgbToHsv(r, g, b) {
-  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
-  let h = 0;
-  if (d) {
-    if (max === r) h = (g - b) / d;
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h *= 30;
-    if (h < 0) h += 180;
-  }
-  return [Math.round(h) % 180, max ? Math.round((d * 255) / max) : 0, max];
-}
-
-/** 1 where the pixel matches the cloth color, else 0. */
-export function colorMask(data, w, h, [center, tolerance, minSat]) {
-  const ranges = hueRanges(center, tolerance);
+/**
+ * 1 where the pixel's color is within `tolerance` of the cloth color, else 0.
+ * Works for any cloth color, including white, gray and black; anything in the
+ * room that shares the color is keyed too.
+ */
+export function colorMask(data, w, h, [r, g, b], tolerance = DEFAULT_TOLERANCE) {
+  const [y0, cb0, cr0] = rgbToYcc(r, g, b), limit = tolerance * tolerance;
   const mask = new Uint8Array(w * h);
   for (let i = 0, p = 0; i < mask.length; i++, p += 4) {
-    const [hue, sat, value] = rgbToHsv(data[p], data[p + 1], data[p + 2]);
-    if (value < MIN_VALUE || sat < minSat) continue;
-    for (const [lo, hi] of ranges) {
-      if (hue >= lo && hue <= hi) { mask[i] = 1; break; }
-    }
+    const R = data[p], G = data[p + 1], B = data[p + 2];
+    const dy = 0.299 * R + 0.587 * G + 0.114 * B - y0;
+    const dcb = -0.168736 * R - 0.331264 * G + 0.5 * B - cb0;
+    const dcr = 0.5 * R - 0.418688 * G - 0.081312 * B - cr0;
+    if (dcb * dcb + dcr * dcr + LUMA_WEIGHT * dy * dy <= limit) mask[i] = 1;
   }
   return mask;
+}
+
+/**
+ * Map a point inside an element showing the image with `object-fit: cover`
+ * (centred, scaled to fill, edges cropped) to that image's pixel coordinates.
+ */
+export function coverToImage(x, y, boxW, boxH, imgW, imgH) {
+  const scale = Math.max(boxW / imgW, boxH / imgH);
+  return [(x - (boxW - imgW * scale) / 2) / scale, (y - (boxH - imgH * scale) / 2) / scale];
 }
 
 // Sum of src over a (2r+1)² square around each pixel, clipped at the borders.
@@ -94,8 +89,8 @@ function dilate(mask, w, h, r) {
 }
 
 /** Detect the cloth, clean the mask (open then close), and feather its edges: 0–1 per pixel. */
-export function clothAlpha(data, w, h, color = PRESETS.red) {
-  let mask = colorMask(data, w, h, color);
+export function clothAlpha(data, w, h, color, tolerance = DEFAULT_TOLERANCE) {
+  let mask = colorMask(data, w, h, color, tolerance);
   mask = dilate(erode(mask, w, h, 3), w, h, 3); // opening drops speckles
   mask = erode(dilate(mask, w, h, 3), w, h, 3); // closing fills small gaps
   const s = boxSum(mask, w, h, 2), alpha = new Float32Array(w * h);
@@ -134,27 +129,18 @@ export function composite(frame, background, alpha, out) {
   return out;
 }
 
-/** Color key from the patch around (x, y), or null if the spot is too dull to key. */
+/** The cloth's color as [r, g, b]: per-channel median of the patch around (x, y). */
 export function pickColor(data, w, h, x, y, radius = 4) {
   x = Math.min(Math.max(Math.round(x), 0), w - 1);
   y = Math.min(Math.max(Math.round(y), 0), h - 1);
-  const sats = [];
-  let sin = 0, cos = 0;
+  const channels = [[], [], []];
   for (let yy = Math.max(0, y - radius); yy <= Math.min(h - 1, y + radius); yy++) {
     for (let xx = Math.max(0, x - radius); xx <= Math.min(w - 1, x + radius); xx++) {
       const p = (yy * w + xx) * 4;
-      const [hue, sat] = rgbToHsv(data[p], data[p + 1], data[p + 2]);
-      sats.push(sat);
-      // Circular mean, so a patch straddling hue 179/0 averages to red, not cyan.
-      sin += Math.sin((hue * Math.PI) / 90);
-      cos += Math.cos((hue * Math.PI) / 90);
+      for (let c = 0; c < 3; c++) channels[c].push(data[p + c]);
     }
   }
-  sats.sort((a, b) => a - b);
-  const sat = sats[sats.length >> 1];
-  if (sat < 80) return null;
-  const hue = ((Math.round((Math.atan2(sin, cos) * 90) / Math.PI) % 180) + 180) % 180;
-  return [hue, 8, Math.min(Math.max(sat - 60, 60), 200)];
+  return channels.map((v) => v.sort((a, b) => a - b)[v.length >> 1]);
 }
 
 /** Pixel-wise median of several RGBA frames, to average out camera noise. */

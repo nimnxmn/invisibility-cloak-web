@@ -3,69 +3,119 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cloak">
+<meta name="theme-color" content="#000000">
 <title>Invisibility Cloak</title>
 <style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; min-height: 100dvh; background: #121417; color: #f5f7fa;
-    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    display: flex; flex-direction: column; align-items: center;
-    padding: env(safe-area-inset-top) 12px env(safe-area-inset-bottom);
+  :root { color-scheme: dark; --glass: rgba(22, 22, 24, .42); --line: rgba(255, 255, 255, .14); }
+  [hidden] { display: none !important; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff;
+    font: 13px/1.3 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
   }
-  h1 { font-size: 18px; margin: 14px 0 8px; letter-spacing: .04em; }
-  .stage { position: relative; width: 100%; max-width: 960px; }
-  canvas { display: block; width: 100%; height: auto; background: #000; border-radius: 10px; touch-action: manipulation; }
-  #status {
-    position: absolute; left: 12px; top: 12px; padding: 6px 12px; border-radius: 6px;
-    background: rgba(18, 20, 23, .82); border-left: 3px solid #41ffb9; font-weight: 600;
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; touch-action: none; }
+
+  .glass {
+    background: var(--glass); border: 1px solid var(--line);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
   }
-  #status:empty { display: none; }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 12px 0; }
-  button, select {
-    font: inherit; color: inherit; background: #23272d; border: 1px solid #3a4048;
-    border-radius: 8px; padding: 10px 14px; min-height: 44px;
+
+  #start {
+    position: fixed; inset: 0; background: #000;
+    display: grid; place-content: center; justify-items: center; gap: 24px;
   }
-  button.primary { background: #41ffb9; color: #121417; border-color: #41ffb9; font-weight: 700; }
-  button[aria-pressed="true"] { border-color: #41ffb9; }
-  button:disabled, select:disabled, input:disabled { opacity: .45; }
-  .zoom { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-  .zoom input { width: 140px; accent-color: #41ffb9; }
-  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; border: 1px solid #fff4; }
-  p.help { max-width: 640px; color: #aab2bd; text-align: center; margin: 4px 0 16px; }
+  #start p { margin: 0; font-size: 11px; letter-spacing: .32em; text-transform: uppercase; color: rgba(255, 255, 255, .45); }
+  #start button {
+    width: 88px; height: 88px; border-radius: 50%; background: none;
+    border: 1px solid rgba(255, 255, 255, .55); font-size: 12px; letter-spacing: .14em; text-transform: uppercase;
+  }
+
+  #count {
+    position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
+    pointer-events: none; text-shadow: 0 1px 14px rgba(0, 0, 0, .55);
+  }
+  #count b { font-size: 120px; font-weight: 200; line-height: 1; }
+  #count span { font-size: 12px; letter-spacing: .24em; text-transform: uppercase; opacity: .85; }
+
+  #toast {
+    position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top));
+    padding: 8px 16px; border-radius: 999px; white-space: nowrap; pointer-events: none; z-index: 10;
+    opacity: 0; transform: translate(-50%, -8px); transition: opacity .25s, transform .25s;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  #bar {
+    position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    display: flex; gap: 4px; padding: 6px; border-radius: 999px;
+  }
+  #bar button {
+    width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none;
+    display: grid; place-items: center; transition: background .15s;
+  }
+  #bar button.on { background: rgba(255, 255, 255, .18); }
+  #bar svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  #swatch span { width: 22px; height: 22px; border-radius: 50%; border: 1.5px dashed rgba(255, 255, 255, .7); box-sizing: border-box; }
+  #swatch.set span { border: 2px solid #fff; }
+
+  #panel {
+    position: fixed; left: 50%; bottom: calc(82px + env(safe-area-inset-bottom));
+    width: min(300px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 16px; border-radius: 18px;
+    display: grid; gap: 12px;
+    opacity: 0; pointer-events: none; transform: translate(-50%, 8px); transition: opacity .2s, transform .2s;
+  }
+  #panel.open { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+  #panel label {
+    display: grid; grid-template-columns: 72px 1fr 34px; align-items: center; gap: 10px;
+    font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: rgba(255, 255, 255, .65);
+  }
+  #panel input { width: 100%; margin: 0; accent-color: #fff; }
+  #panel output { text-align: right; font-variant-numeric: tabular-nums; color: #fff; font-size: 12px; letter-spacing: 0; }
 </style>
 </head>
 <body>
-<h1>INVISIBILITY CLOAK</h1>
-<div class="stage">
-  <canvas id="view" width="640" height="360"></canvas>
-  <div id="status">Tap Start camera</div>
+<canvas id="view" width="1280" height="720"></canvas>
+
+<div id="count" hidden><b id="countNum"></b><span id="countText"></span></div>
+<div id="toast" class="glass" role="status"></div>
+
+<div id="start">
+  <p>Invisibility Cloak</p>
+  <button id="startBtn">Start</button>
 </div>
-<div class="controls">
-  <button id="start" class="primary">Start camera</button>
-  <label><span class="swatch" id="swatch"></span><select id="color" aria-label="Cloth color">
-    <option value="red">Red cloth</option>
-    <option value="green">Green cloth</option>
-    <option value="blue">Blue cloth</option>
-    <option value="picked" disabled>Picked color</option>
-  </select></label>
-  <button id="recapture" disabled>Recapture background</button>
-  <button id="mask" aria-pressed="false" disabled>Show mask</button>
-  <button id="flip" disabled>Switch camera</button>
-  <label class="zoom">Zoom <input type="range" id="zoom" min="1" max="2.5" step="0.1" value="1" disabled>
-    <output id="zoomValue">1.0×</output></label>
+
+<div id="panel" class="glass">
+  <label>Zoom <input type="range" id="zoom" min="1" max="2.5" step="0.1" value="1"><output id="zoomOut">1.0×</output></label>
+  <label>Tolerance <input type="range" id="tolerance" min="10" max="100" step="1"><output id="toleranceOut"></output></label>
 </div>
-<p class="help">
-  Prop the device up so the camera stays still. Step out of view with the cloth until
-  <b>READY</b>, then come back and hold it up. Tap the cloth on screen to key any color.
-  Show mask displays what is detected as cloth (white = hidden). On iPad, turn
-  Center Stage off: it reframes the shot, so the saved background stops lining up.
-  Video never leaves this device.
-</p>
+
+<nav id="bar" class="glass" hidden>
+  <button id="swatch" aria-label="Cloth color (tap the cloth to pick)"><span></span></button>
+  <button id="recapture" aria-label="Recapture background">
+    <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/></svg>
+  </button>
+  <button id="mask" aria-label="Show mask" aria-pressed="false">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+  </button>
+  <button id="flip" aria-label="Switch camera">
+    <svg viewBox="0 0 24 24"><path d="M4 9h14l-3-3"/><path d="M20 15H6l3 3"/></svg>
+  </button>
+  <button id="settings" aria-label="Zoom and tolerance" aria-expanded="false">
+    <svg viewBox="0 0 24 24"><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></svg>
+  </button>
+</nav>
+
 <video id="video" playsinline muted hidden></video>
 
 <script type="module">
-import { PRESETS, clothAlpha, resizeAlpha, composite, pickColor, medianFrame } from "./cloak.js";
+import {
+  DEFAULT_TOLERANCE, clothAlpha, coverToImage, resizeAlpha, composite, pickColor, medianFrame,
+} from "./cloak.js";
 
 const VIEW_WIDTH = 1280;   // displayed/composited width: keeps the picture sharp
 const DETECT_WIDTH = 480;  // cloth detection runs smaller so tablets stay near real time
@@ -73,27 +123,31 @@ const COUNTDOWN = 5;       // seconds to step out of view
 const SAMPLES = 20;        // empty-room frames combined into the background
 
 const $ = (id) => document.getElementById(id);
-const video = $("video"), view = $("view"), status = $("status");
+const video = $("video"), view = $("view");
 const ctx = view.getContext("2d", { willReadFrequently: true });
 const small = document.createElement("canvas");
 const sctx = small.getContext("2d", { willReadFrequently: true });
 
-let stream = null, facing = "user", color = PRESETS.red, picked = null, zoom = 1;
-let background = null, frames = [], deadline = 0, showMask = false, last = null;
-let note = "", noteUntil = 0;  // short message that outranks the loop's status
+let stream = null, facing = "user", color = null, tolerance = DEFAULT_TOLERANCE, zoom = 1;
+let background = null, frames = [], deadline = 0, ready = false, showMask = false, last = null;
 
-function setStatus(text) {
-  status.textContent = performance.now() < noteUntil ? note : text;
+let toastTimer = 0;
+function toast(text, ms = 2200) {
+  $("toast").textContent = text;
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  if (ms !== Infinity) toastTimer = setTimeout(() => $("toast").classList.remove("show"), ms);
 }
 
-function flash(text) { note = text; noteUntil = performance.now() + 2500; setStatus(text); }
-
-function swatch() {
-  $("swatch").style.background = `hsl(${color[0] * 2}deg 90% 50%)`;  // hue 0–179 → degrees
+function count(big, text) {
+  $("count").hidden = big === null;
+  $("countNum").textContent = big ?? "";
+  $("countText").textContent = text ?? "";
 }
 
 function recapture() {
-  background = null; frames = []; deadline = performance.now() + COUNTDOWN * 1000;
+  background = null; frames = []; ready = false;
+  deadline = performance.now() + COUNTDOWN * 1000;
 }
 
 async function startCamera() {
@@ -105,7 +159,9 @@ async function startCamera() {
     });
   } catch (err) {
     stream = null;
-    setStatus(`Camera unavailable: ${err.name}. Allow camera access and reload.`);
+    $("start").hidden = false;
+    $("bar").hidden = true;
+    toast(`Camera unavailable (${err.name}). Allow camera access and try again.`, 6000);
     return;
   }
   video.srcObject = stream;
@@ -116,8 +172,8 @@ async function startCamera() {
   const detect = Math.min(1, DETECT_WIDTH / view.width);
   small.width = Math.round(view.width * detect);
   small.height = Math.round(view.height * detect);
-  for (const id of ["recapture", "mask", "flip", "zoom"]) $(id).disabled = false;
   $("start").hidden = true;
+  $("bar").hidden = false;
   recapture();
 }
 
@@ -131,23 +187,28 @@ function tick() {
   if (facing === "user") { ctx.translate(w, 0); ctx.scale(-1, 1); }  // mirror the selfie view
   ctx.drawImage(video, (video.videoWidth - sw) / 2, (video.videoHeight - sh) / 2, sw, sh, 0, 0, w, h);
   ctx.restore();
-  const img = ctx.getImageData(0, 0, w, h);
-  last = img;
+  last = ctx.getImageData(0, 0, w, h);
 
   if (!background) {
     if (now < deadline) {
-      setStatus(`STEP OUT WITH CLOTH · ${Math.ceil((deadline - now) / 1000)}`);
+      count(Math.ceil((deadline - now) / 1000), "Step out of view");
     } else {
-      frames.push(img.data.slice());
-      setStatus(`KEEP ROOM EMPTY · ${frames.length}/${SAMPLES}`);
+      frames.push(last.data.slice());
+      count("", "Keep the room empty");
       if (frames.length >= SAMPLES) { background = medianFrame(frames); frames = []; }
     }
     return;
   }
-  setStatus("READY · HOLD UP CLOTH");
+  if (!ready) {
+    ready = true;
+    count(null);
+    toast(color ? "Ready" : "Tap the cloth to pick its color", color ? 1500 : Infinity);
+  }
+  if (!color) return;
+
   sctx.drawImage(view, 0, 0, small.width, small.height);
   const detected = sctx.getImageData(0, 0, small.width, small.height);
-  const alpha = resizeAlpha(clothAlpha(detected.data, small.width, small.height, color),
+  const alpha = resizeAlpha(clothAlpha(detected.data, small.width, small.height, color, tolerance),
                             small.width, small.height, w, h);
   const out = ctx.createImageData(w, h);
   if (showMask) {
@@ -156,50 +217,58 @@ function tick() {
       out.data[p + 3] = 255;
     }
   } else {
-    composite(img.data, background, alpha, out.data);
+    composite(last.data, background, alpha, out.data);
   }
   ctx.putImageData(out, 0, 0);
 }
 
 view.addEventListener("pointerdown", (e) => {
   if (!last) return;
+  $("panel").classList.remove("open");
+  $("settings").classList.remove("on");
   const r = view.getBoundingClientRect();
-  const x = ((e.clientX - r.left) * view.width) / r.width;
-  const y = ((e.clientY - r.top) * view.height) / r.height;
-  const result = pickColor(last.data, last.width, last.height, x, y);
-  if (!result) { flash("Too dull or gray to key: tap a vivid part of the cloth"); return; }
-  flash(`Cloth color picked: hue ${result[0]}`);
-  picked = color = result;
-  const option = $("color").querySelector('[value="picked"]');
-  option.disabled = false;
-  option.textContent = `Picked color (hue ${result[0]})`;
-  $("color").value = "picked";
-  swatch();
+  const [x, y] = coverToImage(e.clientX - r.left, e.clientY - r.top, r.width, r.height, view.width, view.height);
+  color = pickColor(last.data, last.width, last.height, x, y);
+  $("swatch").classList.add("set");
+  $("swatch").firstElementChild.style.background = `rgb(${color.join(",")})`;
+  toast("Color picked", 1200);
 });
 
-$("color").addEventListener("change", (e) => {
-  color = e.target.value === "picked" ? picked : PRESETS[e.target.value];
-  swatch();
+$("startBtn").addEventListener("click", () => {
+  // Hide Safari's bars where the Fullscreen API exists (iPad, desktop); iPhone just skips it.
+  const root = document.documentElement;
+  (root.requestFullscreen ?? root.webkitRequestFullscreen)?.call(root)?.catch?.(() => {});
+  startCamera();
 });
-$("start").addEventListener("click", startCamera);
+$("swatch").addEventListener("click", () => toast("Tap the cloth to pick its color"));
 $("recapture").addEventListener("click", recapture);
 $("mask").addEventListener("click", (e) => {
   showMask = !showMask;
-  e.target.setAttribute("aria-pressed", showMask);
-  e.target.textContent = showMask ? "Hide mask" : "Show mask";
+  e.currentTarget.classList.toggle("on", showMask);
+  e.currentTarget.setAttribute("aria-pressed", showMask);
 });
-$("zoom").addEventListener("input", (e) => {
-  zoom = Number(e.target.value);
-  $("zoomValue").textContent = `${zoom.toFixed(1)}×`;
-});
-$("zoom").addEventListener("change", recapture);  // framing changed: old background no longer lines up
 $("flip").addEventListener("click", () => {
   facing = facing === "user" ? "environment" : "user";
   startCamera();
 });
+$("settings").addEventListener("click", (e) => {
+  const open = $("panel").classList.toggle("open");
+  e.currentTarget.classList.toggle("on", open);
+  e.currentTarget.setAttribute("aria-expanded", open);
+});
+$("zoom").addEventListener("input", (e) => {
+  zoom = Number(e.target.value);
+  $("zoomOut").textContent = `${zoom.toFixed(1)}×`;
+});
+$("zoom").addEventListener("change", recapture);  // framing changed: old background no longer lines up
+$("tolerance").value = tolerance;
+$("toleranceOut").textContent = tolerance;
+$("tolerance").addEventListener("input", (e) => {
+  tolerance = Number(e.target.value);
+  $("toleranceOut").textContent = tolerance;
+});
 
-if (!navigator.mediaDevices?.getUserMedia) setStatus("This browser cannot open the camera (needs HTTPS).");
-swatch();
+if (!navigator.mediaDevices?.getUserMedia) toast("This browser cannot open the camera (needs HTTPS).", Infinity);
 requestAnimationFrame(tick);
 </script>
 </body>
