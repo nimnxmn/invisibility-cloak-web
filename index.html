@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Invisibility Cloak</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; background: #121417; color: #f5f7fa;
+    font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: env(safe-area-inset-top) 12px env(safe-area-inset-bottom);
+  }
+  h1 { font-size: 18px; margin: 14px 0 8px; letter-spacing: .04em; }
+  .stage { position: relative; width: 100%; max-width: 960px; }
+  canvas { display: block; width: 100%; height: auto; background: #000; border-radius: 10px; touch-action: manipulation; }
+  #status {
+    position: absolute; left: 12px; top: 12px; padding: 6px 12px; border-radius: 6px;
+    background: rgba(18, 20, 23, .82); border-left: 3px solid #41ffb9; font-weight: 600;
+  }
+  #status:empty { display: none; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 12px 0; }
+  button, select {
+    font: inherit; color: inherit; background: #23272d; border: 1px solid #3a4048;
+    border-radius: 8px; padding: 10px 14px; min-height: 44px;
+  }
+  button.primary { background: #41ffb9; color: #121417; border-color: #41ffb9; font-weight: 700; }
+  button[aria-pressed="true"] { border-color: #41ffb9; }
+  button:disabled, select:disabled { opacity: .45; }
+  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; border: 1px solid #fff4; }
+  p.help { max-width: 640px; color: #aab2bd; text-align: center; margin: 4px 0 16px; }
+</style>
+</head>
+<body>
+<h1>INVISIBILITY CLOAK</h1>
+<div class="stage">
+  <canvas id="view" width="640" height="360"></canvas>
+  <div id="status">Tap Start camera</div>
+</div>
+<div class="controls">
+  <button id="start" class="primary">Start camera</button>
+  <label><span class="swatch" id="swatch"></span><select id="color" aria-label="Cloth color">
+    <option value="red">Red cloth</option>
+    <option value="green">Green cloth</option>
+    <option value="blue">Blue cloth</option>
+    <option value="picked" disabled>Picked color</option>
+  </select></label>
+  <button id="recapture" disabled>Recapture background</button>
+  <button id="mask" aria-pressed="false" disabled>Show mask</button>
+  <button id="flip" disabled>Switch camera</button>
+</div>
+<p class="help">
+  Prop the device up so the camera stays still. Step out of view with the cloth until
+  <b>READY</b>, then come back and hold it up. Tap the cloth on screen to key any color.
+  Video never leaves this device.
+</p>
+<video id="video" playsinline muted hidden></video>
+
+<script type="module">
+import { PRESETS, clothAlpha, composite, pickColor, medianFrame } from "./cloak.js";
+
+const MAX_WIDTH = 480;   // processing width: keeps tablets near real time
+const COUNTDOWN = 5;     // seconds to step out of view
+const SAMPLES = 20;      // empty-room frames combined into the background
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), view = $("view"), status = $("status");
+const ctx = view.getContext("2d", { willReadFrequently: true });
+
+let stream = null, facing = "user", color = PRESETS.red, picked = null;
+let background = null, frames = [], deadline = 0, showMask = false, last = null;
+let note = "", noteUntil = 0;  // short message that outranks the loop's status
+
+function setStatus(text) {
+  status.textContent = performance.now() < noteUntil ? note : text;
+}
+
+function flash(text) { note = text; noteUntil = performance.now() + 2500; setStatus(text); }
+
+function swatch() {
+  $("swatch").style.background = `hsl(${color[0] * 2}deg 90% 50%)`;  // hue 0–179 → degrees
+}
+
+function recapture() {
+  background = null; frames = []; deadline = performance.now() + COUNTDOWN * 1000;
+}
+
+async function startCamera() {
+  stream?.getTracks().forEach((t) => t.stop());
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+    });
+  } catch (err) {
+    stream = null;
+    setStatus(`Camera unavailable: ${err.name}. Allow camera access and reload.`);
+    return;
+  }
+  video.srcObject = stream;
+  await video.play();
+  const scale = Math.min(1, MAX_WIDTH / video.videoWidth);
+  view.width = Math.round(video.videoWidth * scale);
+  view.height = Math.round(video.videoHeight * scale);
+  for (const id of ["recapture", "mask", "flip"]) $(id).disabled = false;
+  $("start").hidden = true;
+  recapture();
+}
+
+function tick() {
+  requestAnimationFrame(tick);
+  if (!stream || video.readyState < 2) return;
+  const w = view.width, h = view.height, now = performance.now();
+  ctx.save();
+  if (facing === "user") { ctx.translate(w, 0); ctx.scale(-1, 1); }  // mirror the selfie view
+  ctx.drawImage(video, 0, 0, w, h);
+  ctx.restore();
+  const img = ctx.getImageData(0, 0, w, h);
+  last = img;
+
+  if (!background) {
+    if (now < deadline) {
+      setStatus(`STEP OUT WITH CLOTH · ${Math.ceil((deadline - now) / 1000)}`);
+    } else {
+      frames.push(img.data.slice());
+      setStatus(`KEEP ROOM EMPTY · ${frames.length}/${SAMPLES}`);
+      if (frames.length >= SAMPLES) { background = medianFrame(frames); frames = []; }
+    }
+    return;
+  }
+  setStatus("READY · HOLD UP CLOTH");
+  const alpha = clothAlpha(img.data, w, h, color);
+  const out = ctx.createImageData(w, h);
+  if (showMask) {
+    for (let i = 0, p = 0; i < alpha.length; i++, p += 4) {
+      out.data[p] = out.data[p + 1] = out.data[p + 2] = alpha[i] * 255;
+      out.data[p + 3] = 255;
+    }
+  } else {
+    composite(img.data, background, alpha, out.data);
+  }
+  ctx.putImageData(out, 0, 0);
+}
+
+view.addEventListener("pointerdown", (e) => {
+  if (!last) return;
+  const r = view.getBoundingClientRect();
+  const x = ((e.clientX - r.left) * view.width) / r.width;
+  const y = ((e.clientY - r.top) * view.height) / r.height;
+  const result = pickColor(last.data, last.width, last.height, x, y);
+  if (!result) { flash("Too dull or gray to key: tap a vivid part of the cloth"); return; }
+  flash(`Cloth color picked: hue ${result[0]}`);
+  picked = color = result;
+  const option = $("color").querySelector('[value="picked"]');
+  option.disabled = false;
+  option.textContent = `Picked color (hue ${result[0]})`;
+  $("color").value = "picked";
+  swatch();
+});
+
+$("color").addEventListener("change", (e) => {
+  color = e.target.value === "picked" ? picked : PRESETS[e.target.value];
+  swatch();
+});
+$("start").addEventListener("click", startCamera);
+$("recapture").addEventListener("click", recapture);
+$("mask").addEventListener("click", (e) => {
+  showMask = !showMask;
+  e.target.setAttribute("aria-pressed", showMask);
+  e.target.textContent = showMask ? "Hide mask" : "Show mask";
+});
+$("flip").addEventListener("click", () => {
+  facing = facing === "user" ? "environment" : "user";
+  startCamera();
+});
+
+if (!navigator.mediaDevices?.getUserMedia) setStatus("This browser cannot open the camera (needs HTTPS).");
+swatch();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
